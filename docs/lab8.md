@@ -142,6 +142,7 @@ After running the code above, all three versions should print `N=192 checksum=10
 In this example, `D1 miss rate = 100 × 7,238,642 ÷ 14,536,996 ≈ 49.8%`. The percentages in parentheses on the same line are the separate read and write miss rates. A displayed value of `0.00%` or `0.0%` can be a small nonzero rate rounded for display.
 
 ## Checkpoint Task 1 (30 points)
+### Lab Report Task #1
 For Item #1 of the lab activity, do the following: 
 
 | Version | D refs | D1 misses | D1 miss rate | Checksum |
@@ -153,6 +154,125 @@ For Item #1 of the lab activity, do the following:
 1. Report which matrix multiplication version had the fewest misses by filling up the table above.
 2. For each version or implementation of the matrix multiplication, explain in detail how spatial locality and temporal locality affected these numbers. Use the access pattern for matrix `B` to explain your result. 
 
-## Checkpoint Task 2 (40 points) -- to follow
+## Checkpoint Task 2 (20 points) : Understanding `transpose_basic()`
+Still using the smoketest python notebook you used earlier, do the following steps:
+1. Download the [image-transposition starter code (lab8-image-transpose.c)](https://drive.google.com/file/d/1Xw7xC5TNHHNctiyK-Pl11ZdWoSkblVHm/view?usp=sharing), [earth.ppm](https://drive.google.com/file/d/1Hutf9BppnbJftHOeHA3Ky_T4VbgV1Ah2/view?usp=sharing), and [4k.ppm](https://drive.google.com/file/d/1av1wli3Bzay_-aAgJWF__Q_INA7iunHW/view?usp=sharing). Upload them to your Google Colab's **Files** pane to the notebook's working directory.
+2. Open `lab8-image-transpose.c` and locate `transpose_basic` and `transpose_improved` function. Observe that in the line `.lab8 earth.ppm 0` in the code below, the `0` corresponds to the `mode` variable used in the `main` function of the C code (refer to the last `if-else` block of code in the `main` function). Mode `0` calls `transpose_basic`; mode `1` calls `transpose_improved`.
+3. In a new code cell in your colab notebook, copy, paste and run the following code in a new cell:
 
-## Checkpoint Task 3 (30 points) -- to follow
+```bash
+%%bash
+set -e
+gcc -O2 -g lab8-image-transpose.c -o lab8
+./lab8 earth.ppm 0
+mv output.ppm earth.mode0.ppm
+```
+This code compiles the `lab8-image-transpose.c`code in mode `0` (so that it calls the `transpose_basic` function). The program generates the `earh.mode0.ppm`. 
+
+4. To display and view the output, copy, paste and run the code below on a new code cell in your colab notebook:
+
+```python
+from PIL import Image
+import matplotlib.pyplot as plt
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4))
+for ax, filename in zip(axes, ("earth.ppm", "earth.mode0.ppm")):
+    with Image.open(filename) as image:
+        width, height = image.size
+        image.thumbnail((400, 400))
+        ax.imshow(image)
+        ax.set_title(f"{filename} ({width} × {height})")
+        ax.axis("off")
+plt.show()
+```
+
+#### Understanding he RGB byte offsets in the `transpose_basic()` for-loop
+Each pixel of the input PPM image uses three consecutive bytes, one byte for  each color channel: **red, green, and blue**. The outer loop, `for (uint32_t rgb = 0; rgb < 3; rgb++)`, processes one color channel at a time. The values `0`, `1`, and `2` select red, green, and blue, respectively.
+
+| Buffer | Pixel index | Byte offset of the selected channel |
+| --- | --- | --- |
+| Input `data` | `r * width + c` | `(r * width + c) * 3 + rgb` |
+| Output `temp` | `c * height + r` | `(c * height + r) * 3 + rgb` |
+
+Multiplying the pixel index by `3` gives the byte offset of that pixel's red channel. Adding `rgb` selects the byte to copy. For example, pixel index `2` starts at byte `6`, so its RGB bytes have offsets `6`, `7`, and `8`.
+
+After transposition, input row `r` and column `c` become output row `c` and column `r`. The output width is the original `height`, which explains why the output pixel index uses `c * height + r`. The same `rgb` value on both sides preserves the channel being copied.
+
+#### Generating the Cachegrind Report
+In a new cell, copy, paste and run the following code:
+
+This code generates the cache access report;`tee` displays the reports both in your Colab notebook and saves them to file named `earth.mode0.txt`. 
+
+```bash
+%%bash
+set -euo pipefail
+
+valgrind --tool=cachegrind --cache-sim=yes \
+    --I1=32768,8,64 --D1=32768,8,64 --LL=33554432,16,64 \
+    --cachegrind-out-file=earth.mode0.cgout \
+    ./lab8 earth.ppm 0 2>&1 | tee earth.mode0.txt
+```
+
+### Lab Report Task #2 
+Observe the two images generated and their dimensions and write your observations in your lab report. Briefly describe the order or pattern by which the basic transpose function access each pixel of the image. Does it access the imgae pixels by row? or by column?  Does it do a blocking technique similar to the DGEMM algorithm for matrix multiplication? If yes, how so? If not, explain the memory access caveats and performance of this basic image transpose implementation, support your answer using the Cachegrind report. Add a table that summarizes the `D refs`, `D1 misses`, and `D1 miss rate` of the `transpose_basic()` function.
+
+## Checkpoint Task 3 (50 points) : Implementation of `transpose_improved()`
+1. Write your own improved transpose code function inside the empty `transpose_improved` function in `lab8-image-transpose.c`. Do not change the `transpose_basic()` for comparison. Remember, your function must generate the same exact transposed version as that of the generated image of `transpose_basic()`.
+
+!!! tip "Hint"
+
+    Use spatial and temporal locality to reduce cache misses. You can process adjacent RGB bytes together or try processing rectangular tiles. 
+
+2. To test your code and compare it to the original transpose function, copy, paste and run the following code in a new cell in your Google Colab notebook:
+
+```bash
+%%bash
+set -euo pipefail
+gcc -O2 -g lab8-image-transpose.c -o lab8
+
+for image in earth 4k; do
+    for mode in 0 1; do
+        valgrind --tool=cachegrind --cache-sim=yes \
+            --I1=32768,8,64 --D1=32768,8,64 --LL=33554432,16,64 \
+            --cachegrind-out-file="$image.mode$mode.cgout" \
+            ./lab8 "$image.ppm" "$mode" 2>&1 | tee "$image.mode$mode.txt"
+        mv output.ppm "$image.mode$mode.ppm"
+    done
+    cmp "$image.mode0.ppm" "$image.mode1.ppm"
+    echo "$image outputs match."
+done
+```
+
+This code runs the cachegrind simulation using the same cache settings for applying each of the two modes `0` and `1` on the `earth.ppm` image and the `4k.ppm` image. 
+
+`cmp` is used to verify that the improved function generates the same transposed image as that of the basic transpose function. 
+
+Your implementation of the improved verion, Mode `1`, must achieve a **combined L1 data miss rate of at most 4%**. 
+
+!!! important "Important"
+
+    Artificially inflating the hit rate by unnecessarily accessing memory locations **will not not be accepted** as valid improvements of reducing the miss rate.
+
+### Lab Report Task #3
+In your lab report, describe the technique you used to realize the improved version of the image transposition. How exactly did you use spatial and temporal locality to reduce cache misses? Did you process adjacent RGB bytes together or did you use a tiling technique? Describe your approach in full detail. You may use illustrations to help your explanation.
+
+Show that your improved version reduces the cache miss by filling in the values in the table below:
+
+| Input | Version | D refs | D1 misses | D1 miss rate | Outputs match? |
+| --- | --- | ---: | ---: | ---: | --- |
+| `earth.ppm` | Baseline | | | | |
+| `earth.ppm` | Improved | | | | |
+| `4k.ppm` | Baseline | | | | |
+| `4k.ppm` | Improved | | | | |
+
+Paste a screenshot of the original `earth.ppm` and `4k.ppm` images as well the their transposed versions using the `transpose_basic()` and `transpose_improved()` functions.
+
+## Submission Details
+
+Submit the following files through Google Classroom:
+
+1. Edited C code (rename the file as `lastname_lab8.c`). This is originally the `lab8-image-transpose.c` with your implemetation of the `transpose_improved()` function included.
+
+2. Lab Report saved as `lastname_lab8_report.pdf` containing your complete outputs to Lab Report Task #1, Lab Report Task #2, and Lab Report Task #3.
+
+**Deadline: December 11, 11:59PM, via Google Classroom**
